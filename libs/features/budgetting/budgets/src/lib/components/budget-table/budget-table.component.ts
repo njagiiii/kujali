@@ -1,12 +1,10 @@
-import { Component, EventEmitter, Input, Output, ViewChild } from '@angular/core';
+import { Component, EventEmitter, Input, Output, ViewChild, effect, signal } from '@angular/core';
 import { MatTable, MatTableDataSource } from '@angular/material/table';
 import { MatPaginator } from '@angular/material/paginator';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSort } from '@angular/material/sort';
 import { Router } from '@angular/router';
-
-import { SubSink } from 'subsink';
-import { Observable, tap } from 'rxjs';
+;
 
 import { Budget, BudgetRecord } from '@app/model/finance/planning/budgets';
 
@@ -21,120 +19,118 @@ import { ChildBudgetsModalComponent } from '../../modals/child-budgets-modal/chi
 })
 
 export class BudgetTableComponent {
-
-  private _sbS = new SubSink();
-
-  @Input() budgets$: Observable<{overview: BudgetRecord[], budgets: any[]}>;
-  @Input() canPromote = false;
+  // convert @Input to signal-based input
+  budgets = Input.required<{overview: BudgetRecord[], budgets: any[]}>();
+  canPromote = Input(false);
 
   @Output() doPromote: EventEmitter<void> = new EventEmitter();
+  datasource = new MatTableDataSource();
 
-  dataSource = new MatTableDataSource();
-
-  displayedColumns: string[] = ['name', 'status', 'startYear', 'duration', 'actions'];
+  displayColumns: string[] = ['name', 'status', 'startYear', 'duration', 'actions'];
 
   @ViewChild(MatPaginator) paginator: MatPaginator;
-  @ViewChild('sort', { static: true }) sort: MatSort;
+  @ViewChild('sort', {static: true}) sort: MatSort;
 
-  overviewBudgets: BudgetRecord[] = [];
+  overviewBudgets = signal<BudgetRecord[]>([]);
 
-  constructor(private _router$$: Router,
-              private _dialog: MatDialog,
-  ) { }
-
-  ngOnInit(): void {
-    this._sbS.sink = this.budgets$.pipe(tap((o) => {
-      this.overviewBudgets = o.overview;
-      this.dataSource.data = o.budgets;
-    })).subscribe();
-  }
-
-  /** 
- * Checks whether the user has access to a certain feature.
- * 
- * @TODO @IanOdhiambo9 - Please put proper access control architecture in place. 
- */
-  access(requested:any) 
-  {  
-    switch (requested) {
-      case 'view':
-      case 'clone':
-        return true; //budget.access.owner || budget.access.view || budget.access.edit;
-      case 'edit':
-        return true; // (budget.access.owner || budget.access.edit) && budget.status !== BudgetStatus.InUse && budget.status !== BudgetStatus.InUse;
-    }
-    return false;
-  }
-
-  ngAfterViewInit(): void {
-    this.dataSource.paginator = this.paginator;
-    this.dataSource.sort = this.sort;
-  }
-
-  filterAccountRecords(event: Event) {
-    const filterValue = (event.target as HTMLInputElement).value;
-    this.dataSource.filter = filterValue.trim().toLowerCase();
-
-    if (this.dataSource.paginator) {
-      this.dataSource.paginator.firstPage();
-    }
-  }
-
-  promote() {
-    if (this.canPromote)
-      this.doPromote.emit();
-  }
-
-  /** Open share screen to configure budget access. */
-  openShareBudgetDialog(parent: Budget | false): void 
-  {
-    this._dialog.open(ShareBudgetModalComponent, {
-      panelClass: 'no-pad-dialog',
-      width: '600px',
-      data: parent != null ? parent : false
+  constructor(
+    private _router$$: Router,
+    private _dialog: MatDialog,
+  ){
+    // use effect to react to input changes
+    effect (() => {
+      const budgetsData = this.budgets();
+      this.overviewBudgets.set(budgetsData.overview);
+      this.datasource.data = budgetsData.budgets;
     });
   }
 
-  /** Open clone screen to clone and reconfigure budget. */
-  openCloneBudgetDialog(parent: Budget | false): void {
-    this._dialog.open(CreateBudgetModalComponent, {
-      height: 'fit-content',
-      width: '600px',
-      data: parent != null ? parent : false
-    });
+  ngOnInit(): void
+ {
+  // Data updates happens automatically through effect
+ }
+
+ access(requested: any) {
+  switch (requested) {
+    case 'view';
+    case 'clone':
+      return true;
+    case 'edit':
+      return true
   }
+  return false;
+ }
 
-  openChildBudgetDialog(parent : Budget): void 
-  { 
-    let children: any = this.overviewBudgets.find((budget) => budget.budget.id === parent.id)!?.children;
-    children = children?.map((child) => child.budget)
-    this._dialog.open(ChildBudgetsModalComponent, {
-      height: 'fit-content',
-      minWidth: '600px',
-      data: {parent: parent, budgets: children}
-    });
+ ngAfterViewInit(): void {
+  this.datasource.paginator = this.paginator;
+  this.datasource.sort = this.sort;
+
+ }
+
+ filterAccountRecords(event:Event) {
+  const filterValue = (event.target as HTMLInputElement).value;
+  this.datasource.filter = filterValue.trim().toLowerCase();
+
+  if(this.datasource.paginator) {
+    this.datasource.paginator.firstPage();
   }
+ }
 
-  goToDetail(budgetId: string, action: string) {
-    this._router$$.navigate(['budgets', budgetId, action]).then(() => this._dialog.closeAll());
-  }
+ promote() {
+  if(this.canPromote())
+     this.doPromote.emit();
+ }
 
-  deleteBudget(budget: Budget) {
+//  open share screen to configure budget access
+openShareBudgetDialog(parent: Budget | false): void {
+  this._dialog.open(ShareBudgetModalComponent, {
+    panelClass: 'no-pad-dialog',
+    width: '600px',
+    data: parent !=null ? parent : false
+  });
+}
 
-  }
+// open clone screen to configure and reconfigure budget
+openCloseBudgetDialog(parent: Budget | false): void {
+  this._dialog.open(ShareBudgetModalComponent, {
+    height:'fit-content',
+    width: '600px',
+    data: parent !=null ? parent : false
+  });
+}
 
-  translateStatus(status: number) {
-    switch (status) {
-      case 1:
-        return 'BUDGET.STATUS.ACTIVE';
+// open budget dialog
+openChildBudgetDialog(parent: Budget): void {
+  let children: any = this.overviewBudgets().find((budget) => this.budgets.budget.id === parent.id)?.children
+  children = children?.map((child) => child.budget);
+  this._dialog.open(ChildBudgetsModalComponent, {
+    height: 'fit-content',
+    minWidth: '600px',
+    data: {parent: parent, budgets: children}
+  });
+}
+
+gotoDetail(budgetId: string, action:string) {
+  this._router$$.navigate(['budgets', budgetId, action]).then(() => this._dialog.closeAll());
+}
+
+deleteBudget(budget: Budget) {
+  // delete Logic
+}
+
+translateStatus(status: number) {
+  switch(status) {
+    case 1:
+      return 'BUDGET.STATUS.ACTIVE';
       case 0:
-        return 'BUDGET.STATUS.DESIGN';
-      case 9:
-        return 'BUDGET.STATUS.NO-USE';
-      case -1:
-        return 'BUDGET.STATUS.DELETED';
-      default:
-        return '';
-    }
+        return 'BUDGET,STATUS.DESIGN';
+        case 9:
+          return 'BUDGET,STATUS.NO-USE';
+          case-1:
+          return 'BUDGET.STATUS.DELETED';
+          default:
+            return '';
   }
+}
+
 }

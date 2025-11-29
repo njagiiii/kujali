@@ -1,108 +1,112 @@
-import { Component, OnInit, ViewChild } from '@angular/core';
+import {Component, OnInit, Inject, signal, computed, effect} from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
+import {toSignal} from '@angular/core/rxjs-interop';
 
-import { cloneDeep as ___cloneDeep, flatMap as __flatMap } from 'lodash';
-import { Observable, combineLatest, map, tap } from 'rxjs';
-
+import {cloneDeep as __cloneDeep, flatMap as __flatMap} from 'lodash';
 import { Logger } from '@iote/bricks-angular';
 
-import { Budget, BudgetRecord, BudgetStatus, OrgBudgetsOverview } from '@app/model/finance/planning/budgets';
-
-import { BudgetsStore, OrgBudgetsStore } from '@app/state/finance/budgetting/budgets';
+import {Budget, BudgetRecord, BudgetStatus, OrgBudgetsOverview} from '@app/model/finance/planning/budgets';
+import {BudgetsStore, OrgBudgetsStore} from '@app/state/finance/budgetting/budgets';
 
 import { CreateBudgetModalComponent } from '../../components/create-budget-modal/create-budget-modal.component';
-
 
 @Component({
   selector: 'app-select-budget',
   templateUrl: './select-budget.component.html',
-  styleUrls: ['./select-budget.component.scss', 
-              '../../components/budget-view-styles.scss'],
+  styleUrls: ['./select-budget.component.scss',
+    '../../components/budget-view-styles.scss'
+    ],
 })
-/** List of all active budgets on the system. */
-export class SelectBudgetPageComponent implements OnInit
-{
-  /** Overview which contains all budgets of an organisation */
-  overview$!: Observable<OrgBudgetsOverview>;
-  sharedBudgets$: Observable<any[]>;
 
-  showFilter = false;
+/** List of all active budgets on the system */ 
+export class SelectBudgetPageComponent implements OnInit {
 
-  // budgetsLoaded: boolean = false;
+  // inject dependencies using inject() 
+  private _orgBudgets$$ = Inject(OrgBudgetsStore);
+  private _budgets$$ = Inject(BudgetsStore);
+  private _dialog = Inject(MatDialog);
+  private _logger = Inject(Logger)
 
-  allBudgets$: Observable<{overview: BudgetRecord[], budgets: any[]}>;
+  // convert observables to signals
+  private overview = toSignal(this._orgBudgets$$.get(), {initiateValue: {} as OrgBudgetsOverview});
+  private sharedBudgets = toSignal(this._budgets$$.get(), {initiateValue: []});
 
-  constructor(private _orgBudgets$$: OrgBudgetsStore,
-              private _budgets$$: BudgetsStore,
-              private _dialog: MatDialog,
-              private _logger: Logger) 
-  { }
+  // Computed signal that combines overview and budgets
+  allBudgets = computed(() => {
+    const overViewData = __flatMap(this.overview());
+    const budgetsData = __flatMap(this.sharedBudgets());
 
-  ngOnInit() {
-    this.overview$ = this._orgBudgets$$.get();
-    this.sharedBudgets$ = this._budgets$$.get();
-
-    this.allBudgets$ = combineLatest([this.overview$, this._budgets$$.get()])
-                      .pipe(map(([overview, budgets]) => {return {overview: __flatMap(overview), budgets: __flatMap(budgets)}}),
-                            map((overview) => {
-                              const trBudgets = overview.budgets.map((budget: any) => {budget['endYear'] = budget.startYear + budget.duration - 1; return budget;})
-                              // this.budgetsLoaded = true;
-                              return {overview: overview.overview, budgets: trBudgets}
-                            }));
-  }
-
-  applyFilter(event: Event) {
-    const filterValue = (event.target as HTMLInputElement).value;
-    // this.dataSource.filter = filterValue.trim().toLowerCase();
-  }
-
-  fieldsFilter(value: (Invoice) => boolean) {    
-    // this.filter$$.next(value);
-  }
-
-  toogleFilter(value) {
-    // this.showFilter = value
-  }
-
-  openDialog(parent : Budget | false): void 
-  {
-    const dialog = this._dialog.open(CreateBudgetModalComponent, {
-      height: 'fit-content',
-      width: '600px',
-      data: parent != null ? parent : false
+    const transformedBudget = budgetsData.map((budget:any) => {
+      budget['endYear'] = budget.startYear + budget.duration - 1;
+      return budget;
     });
 
-    dialog.afterClosed().subscribe(() => {
-      // Dialog after action
-    })
+    return {
+      overview: overViewData,
+      budgets: transformedBudget
+    };
+  });
+
+  showFilter = signal(false);
+
+  contructor() {
+    // use Effect for side effects (replaces subscribe)
+    effect(() => {
+      const budgets = this.allBudgets();
+      this._logger.log(() => `Loaded ${budgets.budgets.length} budgets`);
+    });
   }
 
-  /** 
-   * @TODO - Review and fix
-   * Returns true if the budget can be activated */
-  canPromote(record: BudgetRecord) {
-    // Get's set on Budget Read from user privileges and budget status.
+  ngOnInit(){
+    // Data loading happpens automatically through signals
+  }
+
+  applyFilter (event: Event) {
+    const filterView = (event.target as HTMLInputElement).value;
+    // filter logic here
+  }
+
+  fieldsFilter(value:any) {
+    // filter Logic
+  }
+  toogleFilter (value:boolean) {
+    this.showFilter.set(value)
+  }
+
+  openDialog(parent: Budget | false): void {
+    const dialog = this._dialog.open(CreateBudgetModalComponent, {
+      height: 'fit-container',
+      width: '600px',
+      data: parent !=null ? parent :  false
+    });
+    dialog.afterClosed().subscribe(() => {
+      // Dialog after action
+    });
+  }
+
+  // Returns true if the budget can be activated
+  canPromote(record: BudgetRecord){
     return (record.budget as any).canBeActivated;
   }
 
-  /** Activate budget -> Promote to be used in  */
-  setActive(record: BudgetRecord) 
-  {
-    const toSave = ___cloneDeep(record.budget);
+  // Activate Budget -> Promote to be used in
+  setActive(record: BudgetRecord){
+    const toSave = __cloneDeep(record.budget);
 
-    // Clean up budget record values.
+    // clean up budget record values
     delete (toSave as any).canBeActivated;
     delete (toSave as any).access;
 
-    // Set Active
+    // set Active
     toSave.status = BudgetStatus.InUse;
+    (record as any).updating = true;
 
-    (<any> record).updating = true;
-    // Fire update
+    // fire update
     this._budgets$$.update(toSave)
-      .subscribe(() => {
-        (<any> record).updating = false;
-        this._logger.log(() => `Updated Budget with id ${toSave.id}. Set as an active budget for this org.`) 
-      });
+    .subscribe(() => {
+      (record as any).updating =  false;
+      this._logger.log(() => `Updated Budget with id ${toSave.id}. Set as an active budget for this org.`)
+    });
   }
+
 }
