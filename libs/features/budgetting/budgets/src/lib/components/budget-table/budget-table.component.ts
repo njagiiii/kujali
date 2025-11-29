@@ -52,7 +52,7 @@ export class BudgetTableComponent {
 
  access(requested: any) {
   switch (requested) {
-    case 'view';
+    case 'view':
     case 'clone':
       return true;
     case 'edit':
